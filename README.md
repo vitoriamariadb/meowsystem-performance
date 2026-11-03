@@ -8,6 +8,8 @@ Faz parte do [MeowSystem](https://github.com/vitoriamariadb/MeowSystem) e usa a 
 [meowsystem-leitura](https://github.com/vitoriamariadb/meowsystem-leitura): o mesmo libcosmic
 pinado, a mesma estrutura e o mesmo tema.
 
+<p align="center"><img src="docs/captura.png" alt="O popup do Desempenho: os perfis de energia e a GPU"></p>
+
 ## O que ele faz
 
 - Na barra: um ponteiro que aponta o perfil (à direita **Desempenho**, ao centro
