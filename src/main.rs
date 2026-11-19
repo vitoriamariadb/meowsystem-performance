@@ -595,6 +595,39 @@ mod testes {
     }
 
     #[test]
+    fn com_o_nome_no_tema_vale_o_do_tema_e_sem_ele_o_embutido() {
+        let raiz = std::env::temp_dir().join(format!("performance-tema-{}", std::process::id()));
+        let hicolor = raiz.join("icons").join("hicolor");
+        let status = hicolor.join("scalable").join("status");
+        std::fs::create_dir_all(&status).unwrap();
+        std::fs::write(
+            hicolor.join("index.theme"),
+            "[Icon Theme]\nName=Hicolor\nDirectories=scalable/status\n\n[scalable/status]\nSize=16\nMinSize=8\nMaxSize=512\nType=Scalable\n",
+        )
+        .unwrap();
+        let do_tema = status.join("performance-gpu-symbolic.svg");
+        std::fs::write(&do_tema, ARTE_GPU).unwrap();
+        unsafe {
+            std::env::set_var("XDG_DATA_DIRS", &raiz);
+            std::env::set_var("XDG_DATA_HOME", raiz.join("casa"));
+        }
+        let origem = |a: Arte| match arte_do_tema(a).data {
+            icon::Data::Svg(h) => match h.data() {
+                cosmic::iced::core::svg::Data::Path(p) => Some(p.clone()),
+                cosmic::iced::core::svg::Data::Bytes(b) => {
+                    assert_eq!(&b[..], arte_embutida(a), "{a:?}");
+                    None
+                }
+            },
+            icon::Data::Image(_) => panic!("{a:?}"),
+        };
+        assert_eq!(origem(Arte::Gpu), Some(do_tema));
+        assert_eq!(origem(Arte::Grafico), None);
+        assert!(Arte::TODAS.iter().enumerate().all(|(i, a)| *a as usize == i));
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
+
+    #[test]
     fn o_perfil_pede_o_desenho_do_proprio_nome() {
         assert_eq!(arte_do_perfil(Some(Perfil::Desempenho)).icone(), "performance-desempenho-symbolic");
         assert_eq!(arte_do_perfil(Some(Perfil::Economia)).icone(), "performance-economia-symbolic");
