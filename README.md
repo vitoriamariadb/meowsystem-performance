@@ -60,8 +60,9 @@ Depois, acrescente **Modo performance** em Configurações > Área de trabalho >
 
 ## Tema
 
-Estilo de applet do libcosmic e desenhos `symbolic` (`data/icones/`), repintados com a cor do
-tema. Quando o theme pack traz `~/.config/meowsystem/extensoes/io.github.meowsystem.Performance/tema.conf`
+Estilo de applet do libcosmic e desenhos `symbolic`, repintados com a cor do tema. Os seis,
+`performance-desempenho-symbolic` e os outros, vêm do tema de ícones; os de `data/icones/` são o padrão
+de quem não tem pack. Quando o theme pack traz `~/.config/meowsystem/extensoes/io.github.meowsystem.Performance/tema.conf`
 (ou `$MEOWSYSTEM_TEMA`), as cores dele valem por cima do COSMIC: `acento` no perfil marcado e no
 modo gráfico marcado, `destaque` no texto sobre o acento, `fundo`, `borda`, `texto` e `bloco` no
 popup. Linhas `chave = #rrggbb`; sem o arquivo, vale o tema do COSMIC.

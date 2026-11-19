@@ -198,6 +198,38 @@ pub fn resumo_da_gpu(l: &LeituraGpu) -> String {
     partes.join(" · ")
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arte {
+    Desempenho,
+    Equilibrado,
+    Economia,
+    Gpu,
+    Grafico,
+    Reiniciar,
+}
+
+impl Arte {
+    pub const TODAS: [Arte; 6] = [
+        Arte::Desempenho,
+        Arte::Equilibrado,
+        Arte::Economia,
+        Arte::Gpu,
+        Arte::Grafico,
+        Arte::Reiniciar,
+    ];
+
+    pub fn icone(self) -> &'static str {
+        match self {
+            Self::Desempenho => "performance-desempenho-symbolic",
+            Self::Equilibrado => "performance-equilibrado-symbolic",
+            Self::Economia => "performance-economia-symbolic",
+            Self::Gpu => "performance-gpu-symbolic",
+            Self::Grafico => "performance-grafico-symbolic",
+            Self::Reiniciar => "performance-reiniciar-symbolic",
+        }
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

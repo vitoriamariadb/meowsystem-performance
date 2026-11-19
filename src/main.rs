@@ -24,7 +24,7 @@ use cosmic::widget::{Column, Row, button, divider, icon, svg, text};
 use cosmic::{Action, Element, Task, theme};
 
 use energia::{Leitura, System76};
-use modelo::{EstadoGpu, ModoGrafico, Perfil};
+use modelo::{Arte, EstadoGpu, ModoGrafico, Perfil};
 use tema::Tema;
 
 /// O `app_id`: o basename do `.desktop` que o cosmic-panel procura.
@@ -33,12 +33,12 @@ const ID: &str = "io.github.meowsystem.Performance";
 /// modo gráfico em que este boot começou.
 const NS_ESTADO_V: u64 = 1;
 
-const ARTE_DESEMPENHO: &[u8] = include_bytes!("../data/icones/performance-desempenho.svg");
-const ARTE_EQUILIBRADO: &[u8] = include_bytes!("../data/icones/performance-equilibrado.svg");
-const ARTE_ECONOMIA: &[u8] = include_bytes!("../data/icones/performance-economia.svg");
-const ARTE_GPU: &[u8] = include_bytes!("../data/icones/performance-gpu.svg");
-const ARTE_GRAFICO: &[u8] = include_bytes!("../data/icones/performance-grafico.svg");
-const ARTE_REINICIAR: &[u8] = include_bytes!("../data/icones/performance-reiniciar.svg");
+const ARTE_DESEMPENHO: &[u8] = include_bytes!("../data/icones/performance-desempenho-symbolic.svg");
+const ARTE_EQUILIBRADO: &[u8] = include_bytes!("../data/icones/performance-equilibrado-symbolic.svg");
+const ARTE_ECONOMIA: &[u8] = include_bytes!("../data/icones/performance-economia-symbolic.svg");
+const ARTE_GPU: &[u8] = include_bytes!("../data/icones/performance-gpu-symbolic.svg");
+const ARTE_GRAFICO: &[u8] = include_bytes!("../data/icones/performance-grafico-symbolic.svg");
+const ARTE_REINICIAR: &[u8] = include_bytes!("../data/icones/performance-reiniciar-symbolic.svg");
 
 const ICONE_ROTULO: u16 = 16;
 /// O perfil pode mudar por fora (o `nitro-profiled` troca na tomada): a barra
@@ -48,18 +48,39 @@ const PASSO_GPU: Duration = Duration::from_secs(3);
 
 const SYS: &str = "/sys";
 
-fn arte_do_perfil(p: Option<Perfil>) -> &'static [u8] {
-    match p {
-        Some(Perfil::Desempenho) => ARTE_DESEMPENHO,
-        Some(Perfil::Economia) => ARTE_ECONOMIA,
-        _ => ARTE_EQUILIBRADO,
+fn arte_embutida(a: Arte) -> &'static [u8] {
+    match a {
+        Arte::Desempenho => ARTE_DESEMPENHO,
+        Arte::Equilibrado => ARTE_EQUILIBRADO,
+        Arte::Economia => ARTE_ECONOMIA,
+        Arte::Gpu => ARTE_GPU,
+        Arte::Grafico => ARTE_GRAFICO,
+        Arte::Reiniciar => ARTE_REINICIAR,
     }
 }
 
-fn selo(arte: &'static [u8]) -> Element<'static, Message> {
-    icon::icon(icon::from_svg_bytes(arte).symbolic(true))
-        .size(ICONE_ROTULO)
-        .into()
+fn arte_do_perfil(p: Option<Perfil>) -> Arte {
+    match p {
+        Some(Perfil::Desempenho) => Arte::Desempenho,
+        Some(Perfil::Economia) => Arte::Economia,
+        _ => Arte::Equilibrado,
+    }
+}
+
+fn arte_do_tema(a: Arte) -> icon::Handle {
+    let nomeado = icon::from_name(a.icone()).fallback(None);
+    match nomeado.clone().path() {
+        Some(_) => nomeado.handle(),
+        None => icon::from_svg_bytes(arte_embutida(a)).symbolic(true),
+    }
+}
+
+fn artes_do_tema() -> [icon::Handle; 6] {
+    Arte::TODAS.map(arte_do_tema)
+}
+
+fn selo(arte: icon::Handle) -> Element<'static, Message> {
+    icon::icon(arte).size(ICONE_ROTULO).into()
 }
 
 fn cor_do_acento(t: &cosmic::Theme) -> Color {
@@ -117,6 +138,7 @@ struct Applet {
     sondando: bool,
     estado: Option<Config>,
     tema: Tema,
+    artes: [icon::Handle; 6],
 }
 
 #[derive(Clone, Debug)]
@@ -184,7 +206,11 @@ impl Applet {
         modelo::reinicio_pendente(cfg, boot, self.modulo_nvidia).then_some(cfg)
     }
 
-    fn linha(arte: &'static [u8], rotulo: String, valor: Option<String>) -> Element<'static, Message> {
+    fn arte(&self, a: Arte) -> icon::Handle {
+        self.artes[a as usize].clone()
+    }
+
+    fn linha(arte: icon::Handle, rotulo: String, valor: Option<String>) -> Element<'static, Message> {
         let mut r = Row::new()
             .push(selo(arte))
             .push(text::body(rotulo).width(Length::Fill))
@@ -200,7 +226,7 @@ impl Applet {
         let mut col = Column::new();
         for p in Perfil::TODOS {
             let marcado = self.perfil == Some(p);
-            let arte = icon::icon(icon::from_svg_bytes(arte_do_perfil(Some(p))).symbolic(true)).size(ICONE_ROTULO);
+            let arte = icon::icon(self.arte(arte_do_perfil(Some(p)))).size(ICONE_ROTULO);
             let nome = text::body(p.nome()).width(Length::Fill);
             let mut linha = Row::new().spacing(8).align_y(Alignment::Center);
             if marcado {
@@ -224,7 +250,7 @@ impl Applet {
 
     fn bloco_grafico(&self) -> Option<Element<'_, Message>> {
         let atual = self.grafico?;
-        let mut col = Column::new().push(padded_control(Self::linha(ARTE_GRAFICO, "Modo gráfico".into(), None)));
+        let mut col = Column::new().push(padded_control(Self::linha(self.arte(Arte::Grafico), "Modo gráfico".into(), None)));
         let mut opcoes = Row::new().spacing(8);
         for m in ModoGrafico::OFERECIDOS {
             let livre = self.trocando_grafico.is_none() && m != atual;
@@ -256,7 +282,7 @@ impl Applet {
         } else if let Some(m) = self.reinicio_pendente() {
             col = col.push(padded_control(
                 Row::new()
-                    .push(selo(ARTE_REINICIAR))
+                    .push(selo(self.arte(Arte::Reiniciar)))
                     .push(text::caption(format!("Reinicie para usar o modo {}.", m.nome())).width(Length::Fill))
                     .spacing(8)
                     .align_y(Alignment::Center),
@@ -273,7 +299,7 @@ impl Applet {
             EstadoGpu::Ativa(l) => (modelo::nome_curto_da_gpu(&l.nome), modelo::resumo_da_gpu(l)),
         };
         let linha = Row::new()
-            .push(selo(ARTE_GPU))
+            .push(selo(self.arte(Arte::Gpu)))
             .push(
                 text::body(nome)
                     .width(Length::Fill)
@@ -318,6 +344,7 @@ impl cosmic::Application for Applet {
             sondando: false,
             estado: Config::new_state(ID, NS_ESTADO_V).ok(),
             tema: Tema::load(ID),
+            artes: artes_do_tema(),
         };
         let cores = applet.aplicar_tema(cosmic::theme::active().cosmic().is_dark, false);
         let t = applet.ler();
@@ -417,7 +444,7 @@ impl cosmic::Application for Applet {
         let botao = self
             .core
             .applet
-            .icon_button_from_handle(icon::from_svg_bytes(arte_do_perfil(self.perfil)).symbolic(true))
+            .icon_button_from_handle(self.arte(arte_do_perfil(self.perfil)))
             .on_press_down(Message::AbreFecha);
         let dica = match self.perfil {
             Some(p) => p.nome(),
@@ -477,6 +504,7 @@ impl Applet {
     }
 
     fn reler_tema(&mut self) -> Task<Action<Message>> {
+        self.artes = artes_do_tema();
         let novo = Tema::load(ID);
         if novo == self.tema {
             return Task::none();
@@ -549,4 +577,28 @@ fn main() -> cosmic::iced::Result {
         return Ok(());
     }
     cosmic::applet::run::<Applet>(())
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn o_padrao_de_quem_nao_tem_pack_tem_o_nome_que_o_applet_pede_ao_tema() {
+        let pasta = Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("icones");
+        for a in Arte::TODAS {
+            let arquivo = pasta.join(format!("{}.svg", a.icone()));
+            let texto = std::fs::read(&arquivo).unwrap_or_default();
+            assert!(!texto.is_empty(), "{}", arquivo.display());
+            assert_eq!(texto, arte_embutida(a), "{}", arquivo.display());
+        }
+    }
+
+    #[test]
+    fn o_perfil_pede_o_desenho_do_proprio_nome() {
+        assert_eq!(arte_do_perfil(Some(Perfil::Desempenho)).icone(), "performance-desempenho-symbolic");
+        assert_eq!(arte_do_perfil(Some(Perfil::Economia)).icone(), "performance-economia-symbolic");
+        assert_eq!(arte_do_perfil(Some(Perfil::Equilibrado)).icone(), "performance-equilibrado-symbolic");
+        assert_eq!(arte_do_perfil(None).icone(), "performance-equilibrado-symbolic");
+    }
 }
