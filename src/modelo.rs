@@ -91,8 +91,8 @@ pub fn nome_do_perfil_da_placa(v: &str) -> String {
         "low-power" => "Economia".into(),
         "quiet" => "Silencioso".into(),
         "balanced" => "Equilibrado".into(),
-        "balanced-performance" => "Equilibrado+".into(),
-        "performance" => "Desempenho".into(),
+        "balanced-performance" => "Desempenho".into(),
+        "performance" => "Turbo".into(),
         outro => outro.into(),
     }
 }
@@ -254,7 +254,9 @@ mod testes {
 
     #[test]
     fn perfil_da_placa_em_portugues() {
-        assert_eq!(nome_do_perfil_da_placa("balanced-performance\n"), "Equilibrado+");
+        assert_eq!(nome_do_perfil_da_placa("balanced-performance\n"), "Desempenho");
+        assert_eq!(nome_do_perfil_da_placa("performance"), "Turbo");
+        assert_eq!(nome_do_perfil_da_placa("balanced"), "Equilibrado");
         assert_eq!(nome_do_perfil_da_placa("low-power"), "Economia");
         assert_eq!(nome_do_perfil_da_placa("custom"), "custom");
     }
