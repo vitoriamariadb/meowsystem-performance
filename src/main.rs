@@ -25,7 +25,7 @@ use cosmic::widget::{Column, Row, button, divider, icon, svg, text};
 use cosmic::{Action, Element, Task, theme};
 
 use energia::{Leitura, System76};
-use maquina::{EstadoMaquina, Linha, Ritual, Selo};
+use maquina::{Comandos, EstadoMaquina, Linha, Selo};
 use modelo::{Arte, EstadoGpu, ModoGrafico, Perfil};
 use tema::Tema;
 
@@ -138,7 +138,7 @@ struct Applet {
     core: Core,
     popup: Option<Id>,
     energia: System76,
-    maquina: Ritual,
+    maquina: Comandos,
     estado_maquina: EstadoMaquina,
     lendo_maquina: bool,
     aplicando_maquina: bool,
@@ -401,7 +401,7 @@ impl cosmic::Application for Applet {
             core,
             popup: None,
             energia: System76::default(),
-            maquina: Ritual::default(),
+            maquina: Comandos::default(),
             estado_maquina: EstadoMaquina::default(),
             lendo_maquina: false,
             aplicando_maquina: false,

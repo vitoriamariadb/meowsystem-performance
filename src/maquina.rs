@@ -1,7 +1,9 @@
 // O estado de energia da máquina que não é do system76-power: a trava da
 // bateria, a economia do Wi-Fi, o EEE do cabo e o Boost da GPU. Quem lê e quem
-// aplica é o `aurora-energia` do Ritual; o applet só o chama. Atrás de um
-// trait, como o `Energia`: teste nenhum roda o comando de verdade nem o sudo.
+// aplica é o MeowSystem (`energia.sh estado` e o verbo `energia-aplicar` da
+// ponte root); sem ele, o `aurora-energia` do Ritual; o applet só os chama.
+// Atrás de um trait, como o `Energia`: teste nenhum roda o comando de verdade
+// nem o sudo.
 
 use std::future::Future;
 use std::io::Read;
@@ -12,7 +14,9 @@ use std::time::{Duration, Instant};
 use crate::energia::Resultado;
 use crate::modelo::Perfil;
 
-pub const COMANDO: &str = "/usr/local/bin/aurora-energia";
+pub const ESTADO_MEOW: &str = "/usr/local/lib/meowsystem/energia.sh";
+pub const PONTE_MEOW: &str = "/usr/local/lib/meowsystem/ponte_root.sh";
+pub const COMANDO_RITUAL: &str = "/usr/local/bin/aurora-energia";
 const PRAZO_ESTADO: Duration = Duration::from_secs(4);
 const PRAZO_APLICAR: Duration = Duration::from_secs(30);
 
@@ -20,6 +24,7 @@ const PRAZO_APLICAR: Duration = Duration::from_secs(30);
 pub enum Trava {
     Trava80,
     Livre,
+    Furada,
     SemSuporte,
 }
 
@@ -68,6 +73,7 @@ impl EstadoMaquina {
                     e.bateria = match valor {
                         "trava80" => Some(Trava::Trava80),
                         "livre" => Some(Trava::Livre),
+                        "furada" => Some(Trava::Furada),
                         "sem-suporte" => Some(Trava::SemSuporte),
                         _ => None,
                     }
@@ -127,6 +133,7 @@ impl EstadoMaquina {
         let (trava, alerta, dica) = match self.bateria {
             Some(Trava::Trava80) => (Some("Trava 80%".to_string()), false, "A carga para em 80%: a bateria dura mais"),
             Some(Trava::Livre) => (Some("Livre".to_string()), true, "Sem trava: a bateria carrega até 100%"),
+            Some(Trava::Furada) => (Some("Furada".to_string()), true, "A trava está ligada e a bateria carrega acima do limite"),
             Some(Trava::SemSuporte) | None => (None, false, "Carga da bateria"),
         };
         let valor = juntar([trava, carga])?;
@@ -200,7 +207,7 @@ pub async fn ler<M: Maquina>(m: &M) -> EstadoMaquina {
     m.estado().await.map(|s| EstadoMaquina::do_comando(&s)).unwrap_or_default()
 }
 
-/// Só o Desempenho pede ao Ritual que ajuste a máquina; depois de aplicar, relê.
+/// Só o Desempenho pede que se ajuste a máquina; depois de aplicar, relê.
 pub async fn depois_do_perfil<M: Maquina>(m: &M, perfil: Perfil) -> Option<EstadoMaquina> {
     if perfil != Perfil::Desempenho {
         return None;
@@ -209,51 +216,62 @@ pub async fn depois_do_perfil<M: Maquina>(m: &M, perfil: Perfil) -> Option<Estad
     Some(ler(m).await)
 }
 
-/// O `aurora-energia` de verdade. O `aplicar` passa pelo `sudo -n`, liberado
-/// sem senha só para este verbo.
+/// Os comandos de verdade. O do MeowSystem vence o do Ritual; o `aplicar`
+/// passa pelo `sudo -n`, liberado sem senha só para o verbo `energia-aplicar`
+/// da ponte (ou, no Ritual, para o `aurora-energia aplicar`).
 #[derive(Clone, Debug)]
-pub struct Ritual {
-    caminho: PathBuf,
+pub struct Comandos {
+    estado_meow: PathBuf,
+    ponte_meow: PathBuf,
+    ritual: PathBuf,
 }
 
-impl Default for Ritual {
+impl Default for Comandos {
     fn default() -> Self {
-        Self { caminho: COMANDO.into() }
+        Self { estado_meow: ESTADO_MEOW.into(), ponte_meow: PONTE_MEOW.into(), ritual: COMANDO_RITUAL.into() }
     }
 }
 
-impl Ritual {
+impl Comandos {
     #[cfg(test)]
-    pub fn em(caminho: impl Into<PathBuf>) -> Self {
-        Self { caminho: caminho.into() }
+    pub fn em(estado_meow: impl Into<PathBuf>, ponte_meow: impl Into<PathBuf>, ritual: impl Into<PathBuf>) -> Self {
+        Self { estado_meow: estado_meow.into(), ponte_meow: ponte_meow.into(), ritual: ritual.into() }
+    }
+
+    fn para_estado(&self) -> Option<Command> {
+        let caminho = [&self.estado_meow, &self.ritual].into_iter().find(|c| c.exists())?;
+        let mut c = Command::new(caminho);
+        c.arg("estado");
+        Some(c)
+    }
+
+    fn para_aplicar(&self) -> Option<Command> {
+        let mut c = Command::new("sudo");
+        c.arg("-n");
+        if self.estado_meow.exists() && self.ponte_meow.exists() {
+            c.arg(&self.ponte_meow).arg("energia-aplicar");
+        } else if self.ritual.exists() {
+            c.arg(&self.ritual).arg("aplicar");
+        } else {
+            return None;
+        }
+        Some(c)
     }
 }
 
-impl Maquina for Ritual {
+impl Maquina for Comandos {
     async fn estado(&self) -> Option<String> {
-        let caminho = self.caminho.clone();
-        tokio::task::spawn_blocking(move || {
-            if !caminho.exists() {
-                return None;
-            }
-            let mut c = Command::new(&caminho);
-            c.arg("estado");
-            rodar(c, PRAZO_ESTADO).filter(|s| !s.trim().is_empty())
-        })
-        .await
-        .ok()
-        .flatten()
+        let comando = self.para_estado()?;
+        tokio::task::spawn_blocking(move || rodar(comando, PRAZO_ESTADO).filter(|s| !s.trim().is_empty()))
+            .await
+            .ok()
+            .flatten()
     }
 
     async fn aplicar(&self) -> Resultado<()> {
-        let caminho = self.caminho.clone();
+        let comando = self.para_aplicar().ok_or_else(|| "nem o MeowSystem nem o Ritual têm o comando de energia".to_string())?;
         tokio::task::spawn_blocking(move || {
-            if !caminho.exists() {
-                return Err(format!("{} não existe", caminho.display()));
-            }
-            let mut c = Command::new("sudo");
-            c.arg("-n").arg(&caminho).arg("aplicar");
-            rodar(c, PRAZO_APLICAR).map(|_| ()).ok_or_else(|| "o aurora-energia aplicar falhou".to_string())
+            rodar(comando, PRAZO_APLICAR).map(|_| ()).ok_or_else(|| "o comando de energia aplicar falhou".to_string())
         })
         .await
         .map_err(|e| e.to_string())?
@@ -366,34 +384,74 @@ mod testes {
     fn comando_ausente_ou_mudo_nao_da_dado_nenhum() {
         assert!(ja(ler(&Falso::default())).vazio());
         assert!(ja(ler(&Falso::com(""))).vazio());
-        let ausente = Ritual::em("/nao/existe/aurora-energia");
+        let ausente = Comandos::em("/nao/existe/energia.sh", "/nao/existe/ponte", "/nao/existe/aurora-energia");
         assert_eq!(esperar(ausente.estado()), None);
         assert!(esperar(ausente.aplicar()).is_err());
         assert!(esperar(ler(&ausente)).linhas().is_empty());
     }
 
-    #[test]
-    fn o_ritual_le_a_saida_do_comando_e_sai_com_prazo() {
+    fn faz(pasta: &std::path::Path, nome: &str, corpo: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let pasta = std::env::temp_dir().join(format!("performance-ritual-{}", std::process::id()));
-        std::fs::create_dir_all(&pasta).unwrap();
-        let faz = |nome: &str, corpo: &str| {
-            let p = pasta.join(nome);
-            std::fs::write(&p, corpo).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            p
-        };
-        let bom = faz("bom", "#!/bin/sh\n[ \"$1\" = estado ] && printf 'wifi=on\\n'\n");
-        let ruim = faz("ruim", "#!/bin/sh\nexit 1\n");
-        let mudo = faz("mudo", "#!/bin/sh\nexit 0\n");
-        assert_eq!(esperar(Ritual::em(&bom).estado()).as_deref(), Some("wifi=on\n"));
-        assert_eq!(esperar(Ritual::em(&ruim).estado()), None);
-        assert_eq!(esperar(Ritual::em(&mudo).estado()), None);
-        let lento = faz("lento", "#!/bin/sh\nsleep 5\n");
+        let p = pasta.join(nome);
+        std::fs::write(&p, corpo).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    fn pasta(nome: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("performance-{nome}-{}", std::process::id()));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn argumentos(c: &Command) -> Vec<String> {
+        std::iter::once(c.get_program()).chain(c.get_args()).map(|a| a.to_string_lossy().into_owned()).collect()
+    }
+
+    #[test]
+    fn o_comando_le_a_saida_e_sai_com_prazo() {
+        let p = pasta("le");
+        let bom = faz(&p, "bom", "#!/bin/sh\n[ \"$1\" = estado ] && printf 'wifi=on\\n'\n");
+        let ruim = faz(&p, "ruim", "#!/bin/sh\nexit 1\n");
+        let mudo = faz(&p, "mudo", "#!/bin/sh\nexit 0\n");
+        let sem = |c: &PathBuf| Comandos::em("/nao/existe", "/nao/existe", c);
+        assert_eq!(esperar(sem(&bom).estado()).as_deref(), Some("wifi=on\n"));
+        assert_eq!(esperar(sem(&ruim).estado()), None);
+        assert_eq!(esperar(sem(&mudo).estado()), None);
+        let lento = faz(&p, "lento", "#!/bin/sh\nsleep 5\n");
         let t = Instant::now();
         assert_eq!(rodar(Command::new(&lento), Duration::from_millis(200)), None);
         assert!(t.elapsed() < Duration::from_secs(3));
-        let _ = std::fs::remove_dir_all(&pasta);
+        let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn o_estado_do_meowsystem_vence_o_do_ritual() {
+        let p = pasta("estado");
+        let meow = faz(&p, "energia.sh", "#!/bin/sh\n[ \"$1\" = estado ] && printf 'bateria=furada\\n'\n");
+        let ritual = faz(&p, "aurora-energia", "#!/bin/sh\n[ \"$1\" = estado ] && printf 'bateria=trava80\\n'\n");
+        let os_dois = Comandos::em(&meow, "/nao/existe", &ritual);
+        assert_eq!(esperar(os_dois.estado()).as_deref(), Some("bateria=furada\n"));
+        let so_ritual = Comandos::em("/nao/existe", "/nao/existe", &ritual);
+        assert_eq!(esperar(so_ritual.estado()).as_deref(), Some("bateria=trava80\n"));
+        let _ = std::fs::remove_dir_all(&p);
+    }
+
+    #[test]
+    fn o_aplicar_vai_pela_ponte_do_meowsystem_e_so_sem_ela_pelo_ritual() {
+        let p = pasta("aplicar");
+        let meow = faz(&p, "energia.sh", "#!/bin/sh\n");
+        let ponte = faz(&p, "ponte_root.sh", "#!/bin/sh\n");
+        let ritual = faz(&p, "aurora-energia", "#!/bin/sh\n");
+        let esperado_ponte = ["sudo".to_string(), "-n".into(), ponte.display().to_string(), "energia-aplicar".into()];
+        let os_dois = Comandos::em(&meow, &ponte, &ritual);
+        assert_eq!(argumentos(&os_dois.para_aplicar().unwrap()), esperado_ponte);
+        let sem_meow = Comandos::em("/nao/existe", &ponte, &ritual);
+        assert_eq!(argumentos(&sem_meow.para_aplicar().unwrap()), ["sudo", "-n", &ritual.display().to_string(), "aplicar"]);
+        let so_ritual = Comandos::em("/nao/existe", "/nao/existe", &ritual);
+        assert_eq!(argumentos(&so_ritual.para_aplicar().unwrap())[2..], [ritual.display().to_string(), "aplicar".into()]);
+        assert!(Comandos::em("/nao/existe", "/nao/existe", "/nao/existe").para_aplicar().is_none());
+        let _ = std::fs::remove_dir_all(&p);
     }
 
     fn rotulos(e: &EstadoMaquina) -> Vec<&'static str> {
@@ -418,6 +476,12 @@ mod testes {
         assert!(l.iter().all(|l| !l.alerta));
         let so_carga = EstadoMaquina::do_comando("bateria=sem-suporte\nbateria_carga=55\n").linhas();
         assert_eq!(so_carga[0].valor, "55%");
+    }
+
+    #[test]
+    fn a_trava_furada_acende_o_alerta_com_a_carga() {
+        let l = EstadoMaquina::do_comando("bateria=furada\nbateria_carga=95\n").linhas();
+        assert_eq!((l[0].valor.as_str(), l[0].alerta), ("Furada · 95%", true));
     }
 
     #[test]
