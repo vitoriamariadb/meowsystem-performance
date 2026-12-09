@@ -21,6 +21,12 @@ pinado, a mesma estrutura e o mesmo tema.
   - **NVIDIA**: numa linha, o nome curto (sem «NVIDIA», «GeForce», «Laptop GPU») e, à direita,
     temperatura, consumo, uso e estado de energia. Com a placa em suspensão o applet mostra «Dormindo» e não chama o
     `nvidia-smi`, que a acordaria.
+- **Máquina**, abaixo da NVIDIA, uma linha por item que o `aurora-energia estado` informa:
+  Bateria (trava de 80% ou livre, e a carga), Wi-Fi (economia ligada ou desligada), Cabo
+  (velocidade e EEE) e Boost da GPU (ligado ou desligado, e o limite). O estado ruim aparece na
+  cor de alerta do tema; o porquê fica na dica ao passar o mouse. Sem o comando, o bloco some.
+  Ao escolher **Desempenho**, o applet roda `sudo -n aurora-energia aplicar` em segundo plano e
+  relê o estado.
 - Num computador sem troca de placa (`GetSwitchable` falso), o modo gráfico não aparece.
 
 ```bash
@@ -35,9 +41,11 @@ meowsystem-performance --estado   # imprime o que o applet leria, sem trocar nad
 | modo gráfico | o mesmo D-Bus: `GetSwitchable`, `GetGraphics`, `SetGraphics` |
 | perfil da placa | `/sys/class/platform-profile/*/profile` (só leitura) |
 | NVIDIA | `/sys/bus/pci/devices/*/power/runtime_status` e `nvidia-smi --query-gpu=...` (só leitura) |
+| estado da máquina | `/usr/local/bin/aurora-energia estado` (linhas `chave=valor`, sem root), a cada 5 s e ao abrir o popup |
+| ajuste da máquina | `sudo -n /usr/local/bin/aurora-energia aplicar`, só ao escolher Desempenho (o sudoers libera só esse verbo) |
 | reinício pendente | o modo do começo do boot, guardado em `~/.local/state/cosmic/io.github.meowsystem.Performance/v1/` |
 
-Sem `sudo`: a troca de perfil e de modo gráfico passa pelo polkit do `system76-power`. No
+Sem `sudo` no perfil e no modo gráfico: a troca de perfil e de modo gráfico passa pelo polkit do `system76-power`. No
 MeowSystem a regra `50-system76-power.rules` libera o grupo `sudo` numa sessão local ativa.
 
 O `system76-power` responde o modo gráfico **configurado**, que só vale no próximo boot. O

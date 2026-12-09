@@ -6,6 +6,7 @@
 // depois de reiniciar, e o popup diz isso até o reinício acontecer.
 
 mod energia;
+mod maquina;
 mod modelo;
 mod sistema;
 mod tema;
@@ -24,6 +25,7 @@ use cosmic::widget::{Column, Row, button, divider, icon, svg, text};
 use cosmic::{Action, Element, Task, theme};
 
 use energia::{Leitura, System76};
+use maquina::{EstadoMaquina, Linha, Ritual, Selo};
 use modelo::{Arte, EstadoGpu, ModoGrafico, Perfil};
 use tema::Tema;
 
@@ -100,6 +102,19 @@ fn texto_no_acento() -> theme::Text {
     })
 }
 
+fn svg_no_alerta() -> theme::Svg {
+    theme::Svg::Custom(Rc::new(|t| svg::Style {
+        color: Some(t.cosmic().warning_text_color().into()),
+    }))
+}
+
+fn texto_no_alerta() -> theme::Text {
+    theme::Text::Custom(|t| cosmic::iced::widget::text::Style {
+        color: Some(t.cosmic().warning_text_color().into()),
+        ..Default::default()
+    })
+}
+
 fn estilo_do_marcado(t: &cosmic::Theme) -> button::Style {
     let c = t.cosmic();
     let mut s = button::Style::new();
@@ -123,6 +138,10 @@ struct Applet {
     core: Core,
     popup: Option<Id>,
     energia: System76,
+    maquina: Ritual,
+    estado_maquina: EstadoMaquina,
+    lendo_maquina: bool,
+    aplicando_maquina: bool,
     perfil: Option<Perfil>,
     /// O último erro do daemon (polkit, daemon fora do ar), como dica curta.
     erro: Option<String>,
@@ -155,6 +174,8 @@ enum Message {
     GraficoTrocado(Result<ModoGrafico, String>),
     TiqueGpu,
     Gpu(EstadoGpu),
+    LeuMaquina(EstadoMaquina),
+    MaquinaAplicada(EstadoMaquina),
     /// A dica da barra abre e fecha por superfície própria.
     Surface(cosmic::surface::Action),
 }
@@ -163,6 +184,26 @@ impl Applet {
     fn ler(&self) -> Task<Action<Message>> {
         let e = self.energia.clone();
         cosmic::task::future(async move { Message::Leu(energia::ler(&e).await) })
+    }
+
+    fn ler_maquina(&mut self) -> Task<Action<Message>> {
+        if self.lendo_maquina {
+            return Task::none();
+        }
+        self.lendo_maquina = true;
+        let m = self.maquina.clone();
+        cosmic::task::future(async move { Message::LeuMaquina(maquina::ler(&m).await) })
+    }
+
+    fn aplicar_maquina(&mut self, perfil: Perfil) -> Task<Action<Message>> {
+        if self.aplicando_maquina || perfil != Perfil::Desempenho {
+            return Task::none();
+        }
+        self.aplicando_maquina = true;
+        let m = self.maquina.clone();
+        cosmic::task::future(async move {
+            Message::MaquinaAplicada(maquina::depois_do_perfil(&m, perfil).await.unwrap_or_default())
+        })
     }
 
     fn sondar(&mut self) -> Task<Action<Message>> {
@@ -291,6 +332,34 @@ impl Applet {
         Some(col.into())
     }
 
+    fn bloco_maquina(&self) -> Option<Element<'_, Message>> {
+        let linhas = self.estado_maquina.linhas();
+        if linhas.is_empty() {
+            return None;
+        }
+        let mut col = Column::new();
+        for l in linhas {
+            col = col.push(padded_control(self.linha_da_maquina(l)));
+        }
+        Some(col.into())
+    }
+
+    fn linha_da_maquina(&self, l: Linha) -> Element<'_, Message> {
+        let arte = match l.selo {
+            Selo::Gpu => icon::icon(self.arte(Arte::Gpu)),
+            Selo::Tema(nome) => icon::from_name(nome).size(ICONE_ROTULO).symbolic(true).icon(),
+        }
+        .size(ICONE_ROTULO);
+        let valor = text::body(l.valor).wrapping(Wrapping::None);
+        let mut linha = Row::new().spacing(8).align_y(Alignment::Center);
+        linha = if l.alerta {
+            linha.push(arte.class(svg_no_alerta())).push(text::body(l.rotulo).width(Length::Fill)).push(valor.class(texto_no_alerta()))
+        } else {
+            linha.push(arte).push(text::body(l.rotulo).width(Length::Fill)).push(valor)
+        };
+        cosmic::widget::tooltip::tooltip(linha, text::body(l.dica), cosmic::widget::tooltip::Position::Bottom).into()
+    }
+
     fn bloco_gpu(&self) -> Option<Element<'_, Message>> {
         let (nome, valor) = match self.gpu.as_ref()? {
             EstadoGpu::Desligada => return None,
@@ -328,10 +397,14 @@ impl cosmic::Application for Applet {
     }
 
     fn init(core: Core, _flags: Self::Flags) -> (Self, Task<Action<Self::Message>>) {
-        let applet = Self {
+        let mut applet = Self {
             core,
             popup: None,
             energia: System76::default(),
+            maquina: Ritual::default(),
+            estado_maquina: EstadoMaquina::default(),
+            lendo_maquina: false,
+            aplicando_maquina: false,
             perfil: None,
             erro: None,
             trocando_perfil: false,
@@ -348,7 +421,8 @@ impl cosmic::Application for Applet {
         };
         let cores = applet.aplicar_tema(cosmic::theme::active().cosmic().is_dark, false);
         let t = applet.ler();
-        (applet, Task::batch([cores, t]))
+        let m = applet.ler_maquina();
+        (applet, Task::batch([cores, t, m]))
     }
 
     fn on_close_requested(&self, id: window::Id) -> Option<Message> {
@@ -366,7 +440,7 @@ impl cosmic::Application for Applet {
             }
             Message::Tique => {
                 self.modulo_nvidia = sistema::modulo_nvidia_carregado(Path::new(SYS));
-                return self.ler();
+                return Task::batch([self.ler(), self.ler_maquina()]);
             }
             Message::Leu(l) => {
                 match l.perfil {
@@ -397,6 +471,7 @@ impl cosmic::Application for Applet {
                     Ok(p) => {
                         self.perfil = Some(p);
                         self.erro = None;
+                        return self.aplicar_maquina(p);
                     }
                     Err(e) => self.erro = Some(e),
                 }
@@ -424,6 +499,14 @@ impl cosmic::Application for Applet {
             }
             Message::TiqueGpu => return self.sondar(),
             Message::Surface(a) => return tarefa_de_superficie(a),
+            Message::LeuMaquina(e) => {
+                self.lendo_maquina = false;
+                self.estado_maquina = e;
+            }
+            Message::MaquinaAplicada(e) => {
+                self.aplicando_maquina = false;
+                self.estado_maquina = e;
+            }
             Message::Gpu(g) => {
                 self.sondando = false;
                 self.gpu = Some(g);
@@ -466,6 +549,9 @@ impl cosmic::Application for Applet {
         }
         if let Some(g) = self.bloco_gpu() {
             conteudo = conteudo.push(padded_control(divider::horizontal::default())).push(g);
+        }
+        if let Some(m) = self.bloco_maquina() {
+            conteudo = conteudo.push(padded_control(divider::horizontal::default())).push(m);
         }
         self.core
             .applet
@@ -539,7 +625,7 @@ impl Applet {
             None,
         ));
         let cores = self.reler_tema();
-        Task::batch([cores, abrir, self.ler(), self.sondar()])
+        Task::batch([cores, abrir, self.ler(), self.ler_maquina(), self.sondar()])
     }
 }
 
