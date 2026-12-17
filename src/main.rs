@@ -183,7 +183,7 @@ enum Message {
     EscolherCurva(Perfil, Curva),
     CurvaTrocada(EstadoMaquina, Option<String>),
     /// A dica da barra abre e fecha por superfície própria.
-    Surface(cosmic::surface::Action),
+    Surface(cosmic::surface::Action<Message>),
 }
 
 impl Applet {
@@ -669,8 +669,8 @@ impl Applet {
     }
 }
 
-fn tarefa_de_superficie(acao: cosmic::surface::Action) -> Task<Action<Message>> {
-    cosmic::task::message(cosmic::Action::Cosmic(cosmic::app::Action::Surface(acao)))
+fn tarefa_de_superficie(acao: cosmic::surface::Action<Message>) -> Task<Action<Message>> {
+    cosmic::surface::surface_task(acao)
 }
 
 /// `--estado` imprime o que o applet leria e sai. Só lê: não troca nada.
