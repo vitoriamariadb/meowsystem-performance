@@ -26,7 +26,7 @@ use cosmic::{Action, Element, Task, theme};
 
 use energia::{Leitura, System76};
 use maquina::{Comandos, EstadoMaquina, Linha, Selo};
-use modelo::{Arte, EstadoGpu, ModoGrafico, Perfil};
+use modelo::{Arte, Curva, EstadoGpu, ModoGrafico, Perfil};
 use tema::Tema;
 
 /// O `app_id`: o basename do `.desktop` que o cosmic-panel procura.
@@ -142,6 +142,8 @@ struct Applet {
     estado_maquina: EstadoMaquina,
     lendo_maquina: bool,
     aplicando_maquina: bool,
+    /// A curva que se clicou e ainda não entrou.
+    trocando_curva: Option<Curva>,
     perfil: Option<Perfil>,
     /// O último erro do daemon (polkit, daemon fora do ar), como dica curta.
     erro: Option<String>,
@@ -176,6 +178,8 @@ enum Message {
     Gpu(EstadoGpu),
     LeuMaquina(EstadoMaquina),
     MaquinaAplicada(EstadoMaquina),
+    EscolherCurva(Perfil, Curva),
+    CurvaTrocada(EstadoMaquina, Option<String>),
     /// A dica da barra abre e fecha por superfície própria.
     Surface(cosmic::surface::Action),
 }
@@ -287,6 +291,28 @@ impl Applet {
             col = col.push(menu_button(linha).on_press_maybe(pode.then_some(Message::Escolher(p))));
         }
         col.into()
+    }
+
+    /// A curva das ventoinhas do perfil no ar; some onde o NBFC não as comanda.
+    fn bloco_ventoinhas(&self) -> Option<Element<'_, Message>> {
+        let perfil = self.perfil?;
+        let atual = self.trocando_curva.or(self.estado_maquina.curva_do(perfil))?;
+        let livre = self.trocando_curva.is_none() && !self.trocando_perfil;
+        let mut opcoes = Row::new().spacing(8);
+        for c in Curva::TODAS {
+            let mut b = button::standard(c.nome());
+            if c == atual {
+                b = b.class(botao_marcado());
+            }
+            opcoes = opcoes.push(b.on_press_maybe((livre && c != atual).then_some(Message::EscolherCurva(perfil, c))));
+        }
+        let titulo = Row::new()
+            .push(icon::from_name("sensors-fan-symbolic").size(ICONE_ROTULO).symbolic(true).icon())
+            .push(text::body("Ventoinhas").width(Length::Fill))
+            .push(text::body(perfil.nome()))
+            .spacing(8)
+            .align_y(Alignment::Center);
+        Some(Column::new().push(padded_control(titulo)).push(padded_control(opcoes)).into())
     }
 
     fn bloco_grafico(&self) -> Option<Element<'_, Message>> {
@@ -405,6 +431,7 @@ impl cosmic::Application for Applet {
             estado_maquina: EstadoMaquina::default(),
             lendo_maquina: false,
             aplicando_maquina: false,
+            trocando_curva: None,
             perfil: None,
             erro: None,
             trocando_perfil: false,
@@ -507,6 +534,19 @@ impl cosmic::Application for Applet {
                 self.aplicando_maquina = false;
                 self.estado_maquina = e;
             }
+            Message::EscolherCurva(perfil, curva) => {
+                self.trocando_curva = Some(curva);
+                let m = self.maquina.clone();
+                return cosmic::task::future(async move {
+                    let (estado, erro) = maquina::escolher_curva(&m, perfil, curva).await;
+                    Message::CurvaTrocada(estado, erro)
+                });
+            }
+            Message::CurvaTrocada(e, erro) => {
+                self.trocando_curva = None;
+                self.estado_maquina = e;
+                self.erro = erro;
+            }
             Message::Gpu(g) => {
                 self.sondando = false;
                 self.gpu = Some(g);
@@ -543,6 +583,9 @@ impl cosmic::Application for Applet {
         let mut conteudo: Column<'_, Message, cosmic::Theme> = Column::new().push(self.bloco_perfis());
         if let Some(e) = &self.erro {
             conteudo = conteudo.push(padded_control(text::caption(e.clone())));
+        }
+        if let Some(v) = self.bloco_ventoinhas() {
+            conteudo = conteudo.push(padded_control(divider::horizontal::default())).push(v);
         }
         if let Some(g) = self.bloco_grafico() {
             conteudo = conteudo.push(padded_control(divider::horizontal::default())).push(g);

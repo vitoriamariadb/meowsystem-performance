@@ -32,11 +32,53 @@ impl Perfil {
         }
     }
 
+    /// O nome no `meow.conf` e no `meow ventoinhas`.
+    pub fn para_conf(self) -> &'static str {
+        match self {
+            Self::Economia => "economia",
+            Self::Equilibrado => "equilibrado",
+            Self::Desempenho => "desempenho",
+        }
+    }
+
     pub fn nome(self) -> &'static str {
         match self {
             Self::Economia => "Economia",
             Self::Equilibrado => "Equilibrado",
             Self::Desempenho => "Desempenho",
+        }
+    }
+}
+
+/// A curva das ventoinhas, com os nomes do `meow.conf`. A `Original` é a da
+/// própria máquina.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Curva {
+    Original,
+    Moderada,
+    Silenciosa,
+}
+
+impl Curva {
+    pub const TODAS: [Curva; 3] = [Curva::Original, Curva::Moderada, Curva::Silenciosa];
+
+    pub fn do_conf(v: &str) -> Option<Self> {
+        Self::TODAS.into_iter().find(|c| c.para_conf() == v)
+    }
+
+    pub fn para_conf(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Moderada => "moderada",
+            Self::Silenciosa => "silenciosa",
+        }
+    }
+
+    pub fn nome(self) -> &'static str {
+        match self {
+            Self::Original => "Original",
+            Self::Moderada => "Moderada",
+            Self::Silenciosa => "Silenciosa",
         }
     }
 }

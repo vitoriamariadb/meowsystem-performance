@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::energia::Resultado;
-use crate::modelo::Perfil;
+use crate::modelo::{Curva, Perfil};
 
 pub const ESTADO_MEOW: &str = "/usr/local/lib/meowsystem/energia.sh";
 pub const PONTE_MEOW: &str = "/usr/local/lib/meowsystem/ponte_root.sh";
@@ -58,6 +58,9 @@ pub struct EstadoMaquina {
     pub cabo_eee: Option<Eee>,
     pub gpu_boost: Option<bool>,
     pub gpu_limite: Option<String>,
+    /// A curva escolhida em cada perfil, na ordem de `Perfil::TODOS`; só onde o
+    /// NBFC comanda as ventoinhas.
+    pub curvas: [Option<Curva>; 3],
 }
 
 impl EstadoMaquina {
@@ -109,10 +112,20 @@ impl EstadoMaquina {
                     }
                 }
                 "gpu_limite" => e.gpu_limite = (!valor.is_empty()).then(|| valor.to_string()),
-                _ => {}
+                c => {
+                    let perfil = c.strip_prefix("ventoinha_");
+                    if let Some(i) = Perfil::TODOS.iter().position(|p| Some(p.para_conf()) == perfil) {
+                        e.curvas[i] = Curva::do_conf(valor);
+                    }
+                }
             }
         }
         e
+    }
+
+    pub fn curva_do(&self, perfil: Perfil) -> Option<Curva> {
+        let i = Perfil::TODOS.iter().position(|p| *p == perfil)?;
+        self.curvas[i]
     }
 
     #[cfg(test)]
@@ -201,6 +214,13 @@ pub trait Maquina: Clone + Send + Sync + 'static {
     /// A saída bruta do `estado`; `None` quando o comando não existe ou não responde.
     fn estado(&self) -> impl Future<Output = Option<String>> + Send;
     fn aplicar(&self) -> impl Future<Output = Resultado<()>> + Send;
+    fn trocar_curva(&self, perfil: Perfil, curva: Curva) -> impl Future<Output = Resultado<()>> + Send;
+}
+
+/// Grava a curva do perfil e relê a máquina, com o erro quando houve.
+pub async fn escolher_curva<M: Maquina>(m: &M, perfil: Perfil, curva: Curva) -> (EstadoMaquina, Option<String>) {
+    let erro = m.trocar_curva(perfil, curva).await.err();
+    (ler(m).await, erro)
 }
 
 pub async fn ler<M: Maquina>(m: &M) -> EstadoMaquina {
@@ -224,18 +244,31 @@ pub struct Comandos {
     estado_meow: PathBuf,
     ponte_meow: PathBuf,
     ritual: PathBuf,
+    meow: Vec<PathBuf>,
 }
 
 impl Default for Comandos {
     fn default() -> Self {
-        Self { estado_meow: ESTADO_MEOW.into(), ponte_meow: PONTE_MEOW.into(), ritual: COMANDO_RITUAL.into() }
+        let lar = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/bin/meow"));
+        Self {
+            estado_meow: ESTADO_MEOW.into(),
+            ponte_meow: PONTE_MEOW.into(),
+            ritual: COMANDO_RITUAL.into(),
+            meow: lar.into_iter().chain([PathBuf::from("/usr/bin/meow")]).collect(),
+        }
     }
 }
 
 impl Comandos {
     #[cfg(test)]
     pub fn em(estado_meow: impl Into<PathBuf>, ponte_meow: impl Into<PathBuf>, ritual: impl Into<PathBuf>) -> Self {
-        Self { estado_meow: estado_meow.into(), ponte_meow: ponte_meow.into(), ritual: ritual.into() }
+        Self { estado_meow: estado_meow.into(), ponte_meow: ponte_meow.into(), ritual: ritual.into(), meow: Vec::new() }
+    }
+
+    fn para_curva(&self, perfil: Perfil, curva: Curva) -> Option<Command> {
+        let mut c = Command::new(self.meow.iter().find(|m| m.exists())?);
+        c.args(["ventoinhas", perfil.para_conf(), curva.para_conf()]);
+        Some(c)
     }
 
     fn para_estado(&self) -> Option<Command> {
@@ -272,6 +305,15 @@ impl Maquina for Comandos {
         let comando = self.para_aplicar().ok_or_else(|| "nem o MeowSystem nem o Ritual têm o comando de energia".to_string())?;
         tokio::task::spawn_blocking(move || {
             rodar(comando, PRAZO_APLICAR).map(|_| ()).ok_or_else(|| "o comando de energia aplicar falhou".to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+
+    async fn trocar_curva(&self, perfil: Perfil, curva: Curva) -> Resultado<()> {
+        let comando = self.para_curva(perfil, curva).ok_or_else(|| "o comando meow não está instalado".to_string())?;
+        tokio::task::spawn_blocking(move || {
+            rodar(comando, PRAZO_APLICAR).map(|_| ()).ok_or_else(|| "a curva das ventoinhas não entrou".to_string())
         })
         .await
         .map_err(|e| e.to_string())?
@@ -335,6 +377,11 @@ pub mod falso {
             self.chamadas.lock().unwrap().push("aplicar");
             Ok(())
         }
+
+        async fn trocar_curva(&self, _: Perfil, curva: Curva) -> Resultado<()> {
+            self.chamadas.lock().unwrap().push(curva.para_conf());
+            if self.saida.is_some() { Ok(()) } else { Err("não entrou".into()) }
+        }
     }
 }
 
@@ -364,6 +411,7 @@ mod testes {
                 cabo_eee: Some(Eee::Off),
                 gpu_boost: Some(true),
                 gpu_limite: Some("91.86/95 W".into()),
+                curvas: [None; 3],
             }
         );
     }
@@ -501,6 +549,42 @@ mod testes {
         let lido = ja(depois_do_perfil(&f, Perfil::Desempenho)).unwrap();
         assert_eq!(lido.wifi, Some(Wifi::Off));
         assert_eq!(f.chamadas(), ["aplicar", "estado"]);
+    }
+
+    #[test]
+    fn cada_perfil_traz_a_sua_curva_e_sem_nbfc_nao_ha_curva() {
+        let e = EstadoMaquina::do_comando(
+            "ventoinha=moderada\nventoinha_desempenho=original\nventoinha_equilibrado=moderada\nventoinha_economia=turbo\n",
+        );
+        assert_eq!(e.curva_do(Perfil::Desempenho), Some(Curva::Original));
+        assert_eq!(e.curva_do(Perfil::Equilibrado), Some(Curva::Moderada));
+        assert_eq!(e.curva_do(Perfil::Economia), None);
+        let sem = EstadoMaquina::do_comando(COMPLETO);
+        assert!(Perfil::TODOS.iter().all(|p| sem.curva_do(*p).is_none()));
+    }
+
+    #[test]
+    fn escolher_a_curva_grava_e_rele_e_o_erro_chega_a_tela() {
+        let f = Falso::com("ventoinha_economia=moderada\n");
+        let (e, erro) = ja(escolher_curva(&f, Perfil::Economia, Curva::Moderada));
+        assert_eq!((e.curva_do(Perfil::Economia), erro), (Some(Curva::Moderada), None));
+        assert_eq!(f.chamadas(), ["moderada", "estado"]);
+        let (_, erro) = ja(escolher_curva(&Falso::default(), Perfil::Economia, Curva::Moderada));
+        assert!(erro.is_some());
+    }
+
+    #[test]
+    fn a_curva_vai_pelo_primeiro_meow_que_existe() {
+        let p = pasta("curva");
+        let meow = faz(&p, "meow", "#!/bin/sh\n");
+        let mut c = Comandos::em("/nao/existe", "/nao/existe", "/nao/existe");
+        assert!(c.para_curva(Perfil::Economia, Curva::Silenciosa).is_none());
+        c.meow = vec!["/nao/existe/meow".into(), meow.clone()];
+        assert_eq!(
+            argumentos(&c.para_curva(Perfil::Economia, Curva::Silenciosa).unwrap()),
+            [meow.display().to_string(), "ventoinhas".into(), "economia".into(), "silenciosa".into()]
+        );
+        let _ = std::fs::remove_dir_all(&p);
     }
 
     #[test]
