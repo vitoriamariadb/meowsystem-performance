@@ -248,16 +248,18 @@ pub enum Arte {
     Gpu,
     Grafico,
     Reiniciar,
+    Ventoinha,
 }
 
 impl Arte {
-    pub const TODAS: [Arte; 6] = [
+    pub const TODAS: [Arte; 7] = [
         Arte::Desempenho,
         Arte::Equilibrado,
         Arte::Economia,
         Arte::Gpu,
         Arte::Grafico,
         Arte::Reiniciar,
+        Arte::Ventoinha,
     ];
 
     pub fn icone(self) -> &'static str {
@@ -268,6 +270,7 @@ impl Arte {
             Self::Gpu => "performance-gpu-symbolic",
             Self::Grafico => "performance-grafico-symbolic",
             Self::Reiniciar => "performance-reiniciar-symbolic",
+            Self::Ventoinha => "performance-ventoinha-symbolic",
         }
     }
 }

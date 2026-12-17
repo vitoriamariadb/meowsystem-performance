@@ -41,6 +41,7 @@ const ARTE_ECONOMIA: &[u8] = include_bytes!("../data/icones/performance-economia
 const ARTE_GPU: &[u8] = include_bytes!("../data/icones/performance-gpu-symbolic.svg");
 const ARTE_GRAFICO: &[u8] = include_bytes!("../data/icones/performance-grafico-symbolic.svg");
 const ARTE_REINICIAR: &[u8] = include_bytes!("../data/icones/performance-reiniciar-symbolic.svg");
+const ARTE_VENTOINHA: &[u8] = include_bytes!("../data/icones/performance-ventoinha-symbolic.svg");
 
 const ICONE_ROTULO: u16 = 16;
 /// O perfil pode mudar por fora (o `nitro-profiled` troca na tomada): a barra
@@ -58,6 +59,7 @@ fn arte_embutida(a: Arte) -> &'static [u8] {
         Arte::Gpu => ARTE_GPU,
         Arte::Grafico => ARTE_GRAFICO,
         Arte::Reiniciar => ARTE_REINICIAR,
+        Arte::Ventoinha => ARTE_VENTOINHA,
     }
 }
 
@@ -77,7 +79,7 @@ fn arte_do_tema(a: Arte) -> icon::Handle {
     }
 }
 
-fn artes_do_tema() -> [icon::Handle; 6] {
+fn artes_do_tema() -> [icon::Handle; Arte::TODAS.len()] {
     Arte::TODAS.map(arte_do_tema)
 }
 
@@ -159,7 +161,7 @@ struct Applet {
     sondando: bool,
     estado: Option<Config>,
     tema: Tema,
-    artes: [icon::Handle; 6],
+    artes: [icon::Handle; Arte::TODAS.len()],
 }
 
 #[derive(Clone, Debug)]
@@ -300,18 +302,13 @@ impl Applet {
         let livre = self.trocando_curva.is_none() && !self.trocando_perfil;
         let mut opcoes = Row::new().spacing(8);
         for c in Curva::TODAS {
-            let mut b = button::standard(c.nome());
+            let mut b = button::standard(c.nome()).padding([0, 12]);
             if c == atual {
                 b = b.class(botao_marcado());
             }
             opcoes = opcoes.push(b.on_press_maybe((livre && c != atual).then_some(Message::EscolherCurva(perfil, c))));
         }
-        let titulo = Row::new()
-            .push(icon::from_name("sensors-fan-symbolic").size(ICONE_ROTULO).symbolic(true).icon())
-            .push(text::body("Ventoinhas").width(Length::Fill))
-            .push(text::body(perfil.nome()))
-            .spacing(8)
-            .align_y(Alignment::Center);
+        let titulo = Self::linha(self.arte(Arte::Ventoinha), "Ventoinhas".into(), Some(perfil.nome().into()));
         Some(Column::new().push(padded_control(titulo)).push(padded_control(opcoes)).into())
     }
 
