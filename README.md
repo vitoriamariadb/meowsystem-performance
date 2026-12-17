@@ -16,6 +16,8 @@ pinado, a mesma estrutura e o mesmo tema.
   **Equilibrado**, à esquerda **Economia**). Passar o mouse mostra o nome.
 - No popup:
   - os três perfis, o marcado na cor do acento; um clique troca na hora;
+  - **Ventoinhas**: a curva do perfil no ar (Original, Moderada ou Silenciosa), gravada pelo `meow ventoinhas`. Só
+    aparece onde o NBFC comanda as ventoinhas;
   - **Modo gráfico**: Integrada, Híbrida ou NVIDIA. Trocar pede confirmação, porque só vale
     depois de reiniciar; até o reinício o popup mostra «Reinicie para usar o modo …»;
   - **NVIDIA**: numa linha, o nome curto (sem «NVIDIA», «GeForce», «Laptop GPU») e, à direita,

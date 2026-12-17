@@ -13,7 +13,7 @@ cd "$(dirname "$0")"
 if [ "${1:-}" = "--remover" ]; then
   prefix="${2:-$HOME/.local}"
   rm -f "$prefix/share/applications/$id.desktop"
-  for arte in desempenho equilibrado economia gpu grafico reiniciar; do
+  for arte in desempenho equilibrado economia gpu grafico reiniciar ventoinha; do
     rm -f "$prefix/share/icons/hicolor/scalable/status/performance-$arte-symbolic.svg"
   done
   rm -f "$prefix/bin/$bin"
@@ -25,7 +25,7 @@ prefix="${1:-$HOME/.local}"
 cargo build --release --locked
 alvo="${CARGO_TARGET_DIR:-target}"
 install -Dm0755 "$alvo/release/$bin" "$prefix/bin/$bin"
-for arte in desempenho equilibrado economia gpu grafico reiniciar; do
+for arte in desempenho equilibrado economia gpu grafico reiniciar ventoinha; do
   install -Dm0644 "data/icones/performance-$arte-symbolic.svg" "$prefix/share/icons/hicolor/scalable/status/performance-$arte-symbolic.svg"
 done
 mkdir -p "$prefix/share/applications"
